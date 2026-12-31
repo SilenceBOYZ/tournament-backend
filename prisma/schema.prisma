@@ -1,0 +1,142 @@
+// FIBA Tournament — data model (see FIBARequirement/01-create-tournament-and-team-registration.md §8)
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+enum GameFormat {
+  FIVE_X_FIVE
+  THREE_X_THREE // future (D1): shown but disabled
+}
+
+enum CompetitionType {
+  KNOCKOUT
+  LEAGUE
+}
+
+enum RegistrationStatus {
+  NOT_STARTED
+  DRAFT
+  PENDING
+  CHANGES_REQUESTED
+  APPROVED
+}
+
+enum StaffRole {
+  HEAD_COACH
+  ASSISTANT_COACH
+  MANAGER
+}
+
+model User {
+  id           String     @id @default(cuid())
+  email        String     @unique
+  passwordHash String
+  name         String
+  createdAt    DateTime   @default(now())
+  leagues      League[]
+  auditLogs    AuditLog[]
+}
+
+/// A tournament. Named League to match the existing domain language.
+model League {
+  id              String          @id @default(cuid())
+  ownerId         String
+  owner           User            @relation(fields: [ownerId], references: [id])
+  name            String
+  gameFormat      GameFormat      @default(FIVE_X_FIVE)
+  competitionType CompetitionType
+  teamCount       Int
+  ageMin          Int?
+  ageMax          Int?
+  startDate       DateTime
+  endDate         DateTime
+  logoUrl         String?
+  idDocsDeletedAt DateTime? // D9/D12: set when CCCD images are purged
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  teams           Team[]
+
+  @@index([ownerId])
+}
+
+model Team {
+  id                 String             @id @default(cuid())
+  leagueId           String
+  league             League             @relation(fields: [leagueId], references: [id], onDelete: Cascade)
+  name               String
+  shortName          String? // 3 letters
+  color              String?
+  logoUrl            String?
+  registrationStatus RegistrationStatus @default(NOT_STARTED)
+  reviewNote         String?
+  contactName        String?
+  contactPhone       String?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  players            Player[]
+  staff              TeamStaff[]
+  registrationLink   RegistrationLink?
+
+  @@index([leagueId])
+}
+
+model Player {
+  id              String   @id @default(cuid())
+  teamId          String
+  team            Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  fullName        String
+  jerseyNumber    String // "0", "00", "1".."99" — unique per team
+  dateOfBirth     DateTime
+  photoUrl        String?
+  idCardFrontPath String? // admin only, stored outside web root
+  idCardBackPath  String? // admin only
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([teamId, jerseyNumber])
+}
+
+model TeamStaff {
+  id       String    @id @default(cuid())
+  teamId   String
+  team     Team      @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  role     StaffRole
+  fullName String
+  phone    String?
+  photoUrl String?
+
+  @@index([teamId])
+}
+
+/// One token per team; only the SHA-256 hash is stored (D4, AC2.x).
+model RegistrationLink {
+  id           String    @id @default(cuid())
+  teamId       String    @unique
+  team         Team      @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  tokenHash    String    @unique
+  validFrom    DateTime
+  validUntil   DateTime
+  revokedAt    DateTime?
+  lastOpenedAt DateTime?
+  createdAt    DateTime  @default(now())
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  action    String
+  entity    String
+  entityId  String
+  before    String? // JSON
+  after     String? // JSON
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+}
