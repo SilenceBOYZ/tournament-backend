@@ -1,0 +1,262 @@
+{
+  "info": {
+    "name": "FIBA Tournament API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "description": "# FIBA Tournament API\n\nFastify back-end for the FIBA tournament manager (`D:\\fiba-tournament\\back-end`).\n\n**Quick start**\n1. `pnpm db:push` then `pnpm seed -- admin@fiba.local 'ChangeMe123!' 'Organizer'`\n2. `pnpm dev` (API at `http://localhost:3000/api`)\n3. In Postman import BOTH files from `postman/` (File > Import): the collection + the `local` environment. Select **local** (top-right).\n4. Run **Auth > Login** once. Its test script stores the JWT in the collection variable `accessToken`; every other request sends it as a Bearer token.\n\n**Response envelope** — every response:\n```json\n{ \"statusCode\": 200, \"success\": 1, \"meta\": {}, \"data\": {} }\n```\n- `success`: `1` ok, `0` error\n- errors: `data = { code, message, details? }` (`VALIDATION_ERROR`, `UNAUTHORIZED`, `LEAGUE_NOT_FOUND`, ...)\n\n**Rules (from FIBARequirement)**\n- D10: every organizer route needs login; public/token routes never do.\n- Team count 2-32; ageMax >= ageMin; endDate >= startDate; 3x3 is disabled (D1).\n- Knockout with a non power-of-2 team count -> non-blocking `KNOCKOUT_BYE_WARNING`.\n\n**Terminal** — `pnpm api:test` (Newman CLI). Interactive docs: http://localhost:3000/docs",
+  "item": [
+    {
+      "name": "System",
+      "item": [
+        {
+          "name": "Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "description": "Liveness + database check. Public, no token.\n\n**200** `{ \"statusCode\": 200, \"success\": 1, \"data\": { \"status\": \"ok\", \"db\": \"up\" } }`",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"db is up\", () => pm.expect(pm.response.json().data.db).to.eql(\"up\"));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "description": "Organizer login. Rate limited to 10 requests/minute/IP.\n\nStores `data.accessToken` in the collection variable `accessToken` (test script); all other requests send it as `Authorization: Bearer ...`.\n\n**Body** | field | rule | | email | valid email (lower-cased) | | password | 8-128 chars |\n\n**200** `data: { accessToken, expiresIn, user: { id, email, name } }`\n\n**401** `INVALID_CREDENTIALS` (same message for unknown email and wrong password — no user enumeration)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"accessToken returned\", () => pm.expect(body.data.accessToken).to.be.a(\"string\"));",
+                  "pm.collectionVariables.set(\"accessToken\", body.data.accessToken);"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Leagues",
+      "item": [
+        {
+          "name": "Create League",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/leagues",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "leagues"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Hanoi Cup\",\n  \"gameFormat\": \"FIVE_X_FIVE\",\n  \"competitionType\": \"KNOCKOUT\",\n  \"teamCount\": 6,\n  \"ageMin\": 18,\n  \"ageMax\": 35,\n  \"startDate\": \"2027-02-01\",\n  \"endDate\": \"2027-02-10\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "description": "Step 1 - Create Tournament (AC1.x). Requires login.\n\n| field | rule |\n|---|---|\n| name | 1-100 chars |\n| gameFormat | `FIVE_X_FIVE` (default). `THREE_X_THREE` is rejected (D1) |\n| competitionType | `KNOCKOUT` or `LEAGUE` |\n| teamCount | integer 2-32 |\n| ageMin / ageMax | optional, 0-99, ageMax >= ageMin |\n| startDate / endDate | ISO date, endDate >= startDate |\n| logoUrl | optional URL |\n\n**201** the league plus `warnings: [\"KNOCKOUT_BYE_WARNING\"]` when Knockout and teamCount is not a power of 2.\n\n**400** `VALIDATION_ERROR` with `details: [{ field, message }]` · **401** `UNAUTHORIZED`\n\nSaves the new id into `leagueId` for the next requests.",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"bye warning present\", () => pm.expect(body.data.warnings).to.include(\"KNOCKOUT_BYE_WARNING\"));",
+                  "pm.collectionVariables.set(\"leagueId\", body.data.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Leagues",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/leagues",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "leagues"
+              ]
+            }
+          },
+          "description": "Tournaments owned by the logged-in organizer, newest first.",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"data is an array\", () => pm.expect(pm.response.json().data).to.be.an(\"array\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get League",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/leagues/{{leagueId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "leagues",
+                "{{leagueId}}"
+              ]
+            }
+          },
+          "description": "One tournament by id (only if you own it). Uses `leagueId` set by **Create League**.\n\n**404** `LEAGUE_NOT_FOUND`",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"id matches leagueId\", () => pm.expect(pm.response.json().data.id).to.eql(pm.collectionVariables.get(\"leagueId\")));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create League - invalid",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/leagues",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "leagues"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Bad\",\n  \"competitionType\": \"LEAGUE\",\n  \"teamCount\": 40,\n  \"startDate\": \"2027-02-10\",\n  \"endDate\": \"2027-02-01\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "description": "Negative example: teamCount > 32 and endDate before startDate -> `400 VALIDATION_ERROR`.",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"code VALIDATION_ERROR\", () => pm.expect(pm.response.json().data.code).to.eql(\"VALIDATION_ERROR\"));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
