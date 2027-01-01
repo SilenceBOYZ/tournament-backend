@@ -17,6 +17,8 @@ export async function verifyPassword(password: string, stored: string): Promise<
   const [scheme, saltHex, hashHex] = stored.split("$");
   if (scheme !== "scrypt" || !saltHex || !hashHex) return false;
   const expected = Buffer.from(hashHex, "hex");
+  // Invalid hex decodes to an EMPTY buffer; empty === empty would accept ANY password.
+  if (expected.length === 0) return false;
   const actual = await scrypt(password, Buffer.from(saltHex, "hex"), expected.length);
   return timingSafeEqual(actual, expected);
 }

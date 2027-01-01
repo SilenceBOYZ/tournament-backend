@@ -6,13 +6,11 @@ import {
 } from "fastify-type-provider-zod";
 
 import { env } from "./env";
-import { authModule } from "./modules/auth";
-import { healthModule } from "./modules/health";
-import { leagueModule } from "./modules/league";
 import { apiReferencePlugin } from "./plugins/api-reference";
 import { jwtPlugin } from "./plugins/jwt";
 import { prismaPlugin } from "./plugins/prisma";
 import { securityPlugin } from "./plugins/security";
+import { apiRoutes } from "./routes";
 import { errorHandlerPlugin } from "./utils/errors";
 
 export async function buildApp() {
@@ -32,10 +30,8 @@ export async function buildApp() {
   await app.register(prismaPlugin);
   await app.register(jwtPlugin);
 
-  await app.register(healthModule);
-  await app.register(authModule, { prefix: "/auth" });
-  await app.register(leagueModule, { prefix: "/leagues" });
-  // Next modules (see docs/structure): team, registration (/register/:token), player, review
+  // All API routes live in ./routes.ts, mounted under /api (matches the front-end environment.apiUrl).
+  await app.register(apiRoutes, { prefix: env.API_PREFIX });
 
   return app;
 }
